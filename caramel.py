@@ -803,8 +803,11 @@ class CaramelEngine:
         t0 = time.perf_counter()
         raw_cands = self._patches_batch(text, voice, seed, steps, style, schedule, best_of)
         decoded = []
+        chunk = 2 * self.patch_size  # 320 ms, as in stream()
         for patches_mx, stopped in raw_cands:
-            wav = self.vocoder.decode(patches_mx)
+            state = {}
+            wav = np.concatenate([self.vocoder.decode(patches_mx[:, i:i + chunk], state)
+                                  for i in range(0, patches_mx.shape[1], chunk)])
             decoded.append((np.array(patches_mx.astype(mx.float32), dtype=np.float32), wav, stopped))
         best_idx = _score_candidates(decoded, self.voices[voice]["vec"], SAMPLE_RATE)
         wav = _master_audio(decoded[best_idx][1], SAMPLE_RATE)
