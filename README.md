@@ -10,11 +10,9 @@ Caramel-2’s flow decoder runs 15 steps for every 160 ms of speech. Using Caram
 
 **Caramel-2 plays first, then Honey TTS.** I used the same text, voice, tone and seed for each pair.
 
-**Single takes:** [Wrong file](comparisons/debug.wav) · [Memory](comparisons/memory.wav) · [Orbit](comparisons/orbit.wav) · [The lighthouse](comparisons/lighthouse.wav) · [Eclipse](comparisons/moon.wav) · [Last train](comparisons/train.wav) · [The old piano](comparisons/piano.wav) · [Coffee](comparisons/coffee.wav)
+[Wrong file](comparisons/debug.wav) · [Memory](comparisons/memory.wav) · [Orbit](comparisons/orbit.wav) · [The lighthouse](comparisons/lighthouse.wav) · [Eclipse](comparisons/moon.wav) · [Last train](comparisons/best-of-4/train.wav) · [The old piano](comparisons/best-of-4/piano.wav) · [Coffee](comparisons/best-of-4/coffee.wav)
 
-Some of the single takes sound worse in v1. I ran three of the harder examples again, this time letting each model pick the best of four takes automatically.
-
-**Best of four:** [Last train](comparisons/best-of-4/train.wav) · [The old piano](comparisons/best-of-4/piano.wav) · [Coffee](comparisons/best-of-4/coffee.wav)
+I still hear some loss in quality in v1. The first five comparisons are single takes. For the last three, each model picked its best of four.
 
 ## Run on a Mac
 
