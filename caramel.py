@@ -1,4 +1,4 @@
-"""Caramel-2: text to speech on Apple Silicon, with MLX."""
+"""Honey TTS v1. Modified Caramel-2: Q8 loading, six guided jumps, chunked decoding."""
 
 import argparse
 import json
@@ -29,12 +29,6 @@ STYLES = {
     "excited": "joyful, warm and animated, speaking clearly at an easy pace",
     "serious": "serious, lower pitched, slow and restrained",
     "shout": "shouting loudly, projecting the voice over a long distance",
-}
-SCHEDULES = {
-    "cosine125_180": ("cosine", 1.25, 1.80),
-    "cosine130_185": ("cosine", 1.30, 1.85),
-    "linear120_185": ("linear", 1.20, 1.85),
-    "flat125": ("flat", 1.25, 1.25),
 }
 SAMPLE_RATE = 48000
 
@@ -263,16 +257,10 @@ class FlowEstimator(nn.Module):
         ang = 1000.0 * float(val) * freq
         return mx.array(np.concatenate([np.sin(ang), np.cos(ang)])[None, :], dtype=mx.bfloat16)
 
-    def time_table(self, t_span: np.ndarray) -> mx.array:
-        dt0 = self.delta_time_mlp(self._sin_emb(0.0))
-        table = mx.stack([self.time_mlp(self._sin_emb(float(t))) + dt0 for t in t_span[:-1]], axis=0)[:, :, None, :]
-        mx.eval(table)
-        return table
-
     def velocity(self, x: mx.array, both_mu: mx.array, t_emb: mx.array, both_cond: mx.array) -> mx.array:
         xp = self.in_proj(x)
         seq = mx.concatenate([both_mu, mx.broadcast_to(t_emb, (both_mu.shape[0], 1, self.hidden)), both_cond,
-                              mx.concatenate([xp, xp], axis=0)], axis=1)
+                              xp], axis=1)
         hidden, _ = self.decoder(seq, causal=False)
         return self.out_proj(hidden[:, both_cond.shape[1] + both_mu.shape[1] + 1:, :])
 
@@ -301,8 +289,13 @@ class CaramelAcousticModel(nn.Module):
         self.stop_proj = nn.Linear(b["hidden_size"], b["hidden_size"], bias=True)
         self.stop_head = nn.Linear(b["hidden_size"], 2, bias=False)
 
-    def load_checkpoint(self, path: Path) -> None:
+    def load_checkpoint(self, path: Path, student: Path) -> None:
+        """Combine upstream weights and the trained decoder before quantization."""
         raw = mx.load(str(path))
+        flow = mx.load(str(student))
+        if flow.keys() != {k for k in raw if k.startswith("feat_decoder.estimator.")}:
+            raise ValueError("Expected a complete Honey TTS decoder checkpoint.")
+        raw.update(flow)
         renamed = {(k[len("feat_decoder."):] if k.startswith("feat_decoder.estimator.") else k): v.astype(mx.bfloat16)
                    for k, v in raw.items()}
         # Fuse projection weights for Apple Silicon inference
@@ -468,39 +461,87 @@ def _master_audio(audio: np.ndarray, rate: int = SAMPLE_RATE, target_lufs: float
 # High-Level Caramel-2 Engine
 # ---------------------------------------------------------------------------
 
-def _guidance_schedule(n_steps: int, name: str = "cosine125_180") -> Tuple[np.ndarray, np.ndarray, int]:
-    kind, lo, hi = SCHEDULES[name]
-    t = np.linspace(1.0, 0.0, n_steps + 1, dtype=np.float32)
+def _six_step_schedule(est: FlowEstimator):
+    """Six guided jumps on the original 16-point solver grid, skipping the initial zero update."""
+    t = np.linspace(1.0, 0.0, 17, dtype=np.float32)
     t = t + (np.cos(math.pi / 2.0 * t) - 1.0 + t)
-    zero = max(1, int((n_steps + 1) * 0.04))
-    w = [0.0] * zero
-    for i in range(n_steps - zero):
-        u = i / max(1, n_steps - zero - 1)
-        if kind == "cosine":
-            u = (1.0 - math.cos(math.pi * u)) / 2.0
-        elif kind == "flat":
-            u = 0.0
-        w.append(lo + (hi - lo) * u)
-    return t, np.array(w, dtype=np.float32), zero
+    points = (0, 2, 5, 8, 10, 12, 15)
+    jumps = []
+    for a, b in zip(points, points[1:]):
+        start, end = float(t[1 + a]), float(t[1 + b])
+        dt = start - end
+        w = 1.25 + 0.55 * (1.0 - math.cos(math.pi * a / 14)) / 2.0
+        emb = est.time_mlp(est._sin_emb(start)) + est.delta_time_mlp(est._sin_emb(dt))
+        jumps.append((mx.array(dt, dtype=mx.float32), emb.reshape(1, 1, -1), mx.array(w, dtype=mx.float32)))
+    mx.eval(jumps)
+    return jumps
 
 
-def _score_candidates(candidates: list, ref_feat: np.ndarray, sr: int = SAMPLE_RATE) -> int:
-    """Rank batched candidates by single-voice clarity, clean pauses, speaker match, and pace consensus."""
-    if len(candidates) == 1:
-        return 0
-
+def _ref_vec(ref_feat: np.ndarray) -> np.ndarray:
     if ref_feat.ndim == 1:
         ref_vec = ref_feat.astype(np.float32)
     else:
         ref_flat = ref_feat.reshape(-1, ref_feat.shape[-1]).astype(np.float32)
         ref_norms = np.linalg.norm(ref_flat, axis=1)
         ref_vec = ref_flat[ref_norms >= np.percentile(ref_norms, 25)].mean(axis=0)
-    ref_vec = ref_vec / (np.linalg.norm(ref_vec) + 1e-8)
+    return ref_vec / (np.linalg.norm(ref_vec) + 1e-8)
 
+
+def _take_features(patches_np: np.ndarray, wav: np.ndarray, ref_vec: np.ndarray,
+                   sr: int = SAMPLE_RATE) -> Optional[Dict[str, float]]:
+    """Measure one take: harmonic clarity, vocal-fry share, pause murmur, speaker match. None if too short."""
     sos_voice = signal.butter(3, [80.0, 3400.0], btype="bandpass", fs=sr, output="sos")
     sos_mid = signal.butter(3, [150.0, 3400.0], btype="bandpass", fs=sr, output="sos")
     win, hop, nfft = int(0.030 * sr), int(0.010 * sr), 4096
     lag_lo, lag_hi, fry_lag = int(sr / 400), int(sr / 65), int(sr / 79)
+    if len(wav) < win * 4:
+        return None
+
+    # 1. Single-voice harmonic clarity (HNR) & demonic/creaky vocal fry penalty
+    band = signal.sosfilt(sos_voice, wav).astype(np.float32)
+    n_f = (len(band) - win) // hop + 1
+    strides = (band.strides[0] * hop, band.strides[0])
+    frames = np.lib.stride_tricks.as_strided(band, shape=(n_f, win), strides=strides)
+    frms = np.sqrt(np.mean(frames * frames, axis=1))
+    p90 = float(np.percentile(frms, 90)) + 1e-8
+    voiced = frames[frms > max(0.012, 0.25 * p90)]
+    if len(voiced) >= 4:
+        v = voiced - voiced.mean(axis=1, keepdims=True)
+        spec = np.fft.rfft(v, n=nfft, axis=1)
+        ac = np.fft.irfft(spec.real * spec.real + spec.imag * spec.imag, n=nfft, axis=1)
+        e0 = ac[:, 0:1] + 1e-8
+        r_win = ac[:, lag_lo:lag_hi] / e0
+        peaks = r_win.max(axis=1)
+        peak_lags = r_win.argmax(axis=1) + lag_lo
+        hnr = float(np.median(peaks))
+        fry_frac = float(np.mean(peak_lags > fry_lag))
+    else:
+        hnr, fry_frac = 0.0, 1.0
+
+    # 2. Pause-gap crosstalk / background murmur penalty
+    mid = signal.sosfilt(sos_mid, wav).astype(np.float32)
+    m_frames = np.lib.stride_tricks.as_strided(mid, shape=(n_f, win), strides=(mid.strides[0] * hop, mid.strides[0]))
+    mrms = np.sqrt(np.mean(m_frames * m_frames, axis=1))
+    inner = mrms[15:-15] if len(mrms) > 40 else mrms
+    mp90 = float(np.percentile(inner, 90)) + 1e-8
+    quiet = inner[inner <= np.percentile(inner, 35)]
+    bleed = float(np.percentile(quiet, 75)) / mp90 if len(quiet) else 0.0
+    bleed_pen = max(0.0, bleed - 0.03)
+
+    # 3. Speaker timbre fidelity in latent patch space
+    flat = patches_np.reshape(-1, patches_np.shape[-1]).astype(np.float32)
+    norms = np.linalg.norm(flat, axis=1)
+    active = flat[norms >= np.percentile(norms, 25)] if len(flat) > 4 else flat
+    cand_vec = active.mean(axis=0)
+    sim = float(np.dot(cand_vec, ref_vec) / (np.linalg.norm(cand_vec) + 1e-8))
+    return {"hnr": hnr, "fry": fry_frac, "bleed": bleed_pen, "sim": sim, "seconds": len(wav) / sr}
+
+
+def _score_candidates(candidates: list, ref_feat: np.ndarray, sr: int = SAMPLE_RATE) -> int:
+    """Rank batched candidates by single-voice clarity, clean pauses, speaker match, and pace consensus."""
+    if len(candidates) == 1:
+        return 0
+    ref_vec = _ref_vec(ref_feat)
 
     clean_durs = [len(w) / sr for _, w, stopped in candidates if stopped]
     all_durs = [len(w) / sr for _, w, _ in candidates]
@@ -508,57 +549,32 @@ def _score_candidates(candidates: list, ref_feat: np.ndarray, sr: int = SAMPLE_R
 
     best_idx, best_score = 0, -1e9
     for idx, (patches_np, wav, stopped) in enumerate(candidates):
-        dur = len(wav) / sr
-        if len(wav) < win * 4:
+        f = _take_features(patches_np, wav, ref_vec, sr)
+        if f is None:
             continue
-
-        # 1. Single-voice harmonic clarity (HNR) & demonic/creaky vocal fry penalty
-        band = signal.sosfilt(sos_voice, wav).astype(np.float32)
-        n_f = (len(band) - win) // hop + 1
-        strides = (band.strides[0] * hop, band.strides[0])
-        frames = np.lib.stride_tricks.as_strided(band, shape=(n_f, win), strides=strides)
-        frms = np.sqrt(np.mean(frames * frames, axis=1))
-        p90 = float(np.percentile(frms, 90)) + 1e-8
-        voiced = frames[frms > max(0.012, 0.25 * p90)]
-        if len(voiced) >= 4:
-            v = voiced - voiced.mean(axis=1, keepdims=True)
-            spec = np.fft.rfft(v, n=nfft, axis=1)
-            ac = np.fft.irfft(spec.real * spec.real + spec.imag * spec.imag, n=nfft, axis=1)
-            e0 = ac[:, 0:1] + 1e-8
-            r_win = ac[:, lag_lo:lag_hi] / e0
-            peaks = r_win.max(axis=1)
-            peak_lags = r_win.argmax(axis=1) + lag_lo
-            hnr = float(np.median(peaks))
-            fry_frac = float(np.mean(peak_lags > fry_lag))
-        else:
-            hnr, fry_frac = 0.0, 1.0
-
-        # 2. Pause-gap crosstalk / background murmur penalty
-        mid = signal.sosfilt(sos_mid, wav).astype(np.float32)
-        m_frames = np.lib.stride_tricks.as_strided(mid, shape=(n_f, win), strides=(mid.strides[0] * hop, mid.strides[0]))
-        mrms = np.sqrt(np.mean(m_frames * m_frames, axis=1))
-        inner = mrms[15:-15] if len(mrms) > 40 else mrms
-        mp90 = float(np.percentile(inner, 90)) + 1e-8
-        quiet = inner[inner <= np.percentile(inner, 35)]
-        bleed = float(np.percentile(quiet, 75)) / mp90 if len(quiet) else 0.0
-        bleed_pen = max(0.0, bleed - 0.03)
-
-        # 3. Speaker timbre fidelity in latent patch space
-        flat = patches_np.reshape(-1, patches_np.shape[-1]).astype(np.float32)
-        norms = np.linalg.norm(flat, axis=1)
-        active = flat[norms >= np.percentile(norms, 25)] if len(flat) > 4 else flat
-        cand_vec = active.mean(axis=0)
-        sim = float(np.dot(cand_vec, ref_vec) / (np.linalg.norm(cand_vec) + 1e-8))
-
         # 4. Batch duration consensus & clean stop
-        dur_dev = abs(dur - med_dur) / max(med_dur, 1.0)
+        dur_dev = abs(f["seconds"] - med_dur) / max(med_dur, 1.0)
         stop_pen = 0.0 if stopped else 3.5
 
-        score = 2.6 * hnr - 2.2 * fry_frac - 3.5 * bleed_pen + 1.6 * sim - 2.2 * dur_dev - stop_pen
+        score = 2.6 * f["hnr"] - 2.2 * f["fry"] - 3.5 * f["bleed"] + 1.6 * f["sim"] - 2.2 * dur_dev - stop_pen
         if score > best_score:
             best_score, best_idx = score, idx
 
     return best_idx
+
+
+def quant_spec(path: str, module: nn.Module, quant: Dict[str, int]):
+    """Quantize transformer layers and the text embedding; keep small I/O projections in bf16.
+
+    quant maps a part ("embed", "base_lm", "residual_lm", "feat_encoder", "estimator") to its bits.
+    """
+    if not hasattr(module, "to_quantized"):
+        return False
+    part = "embed" if path.endswith("embed_tokens") else path.split(".")[0]
+    if part != "embed" and ".layers." not in path:
+        return False
+    bits = quant.get(part)
+    return {"bits": bits, "group_size": 64} if bits else False
 
 
 class CaramelEngine:
@@ -586,23 +602,17 @@ class CaramelEngine:
             if f"{v}.bk" in raw_voices
         }
         self.model = CaramelAcousticModel(self.cfg)
-        self.model.load_checkpoint(weights_dir / "model.safetensors")
+        if self.cfg.get("distilled_steps") != 6 or not self.cfg.get("distilled_cfg"):
+            raise ValueError("Expected Honey TTS v1 weights. See README.md for the download command.")
+        quant = self.cfg["quantization"]
+        nn.quantize(self.model, class_predicate=lambda p, m: quant_spec(p, m, quant))
+        self.model.load_weights(str(weights_dir / "model.safetensors"), strict=True)
+        mx.eval(self.model.parameters())
         self.vocoder = CaramelVocoder(weights_dir / "vocoder.safetensors", self.cfg["vocoder_rates"])
 
         self._flow_steps: Dict[int, object] = {}
+        self._jumps = _six_step_schedule(self.model.estimator)
         self._ar_steps: Dict[Tuple[int, int], object] = {}
-        self._sched_cache: Dict[Tuple[int, str], Tuple[mx.array, mx.array, mx.array, int]] = {}
-
-    def _get_schedule(self, n_steps: int, schedule: str = "cosine125_180"):
-        key = (n_steps, schedule)
-        if key not in self._sched_cache:
-            t_span, w_np, zero = _guidance_schedule(n_steps, schedule)
-            dts = mx.array(t_span[:-1] - t_span[1:], dtype=mx.float32)
-            ws = mx.array(w_np, dtype=mx.float32)
-            t_embs = self.model.estimator.time_table(t_span)
-            mx.eval(dts, ws, t_embs)
-            self._sched_cache[key] = (dts, ws, t_embs, zero)
-        return self._sched_cache[key]
 
     def _get_flow_step(self, batch_size: int = 1):
         if batch_size not in self._flow_steps:
@@ -610,7 +620,7 @@ class CaramelEngine:
             b = int(batch_size)
 
             def step(x, both_mu, t_emb, both_cond, w_s, dt_s):
-                vel = est.velocity(x, both_mu, t_emb, both_cond)
+                vel = est.velocity(mx.concatenate([x, x], axis=0), both_mu, t_emb, both_cond)
                 pos_v, neg_v = vel[:b], vel[b:]
                 pf, nf = pos_v.astype(mx.float32).reshape(b, -1), neg_v.astype(mx.float32).reshape(b, -1)
                 st = (mx.sum(pf * nf, axis=1, keepdims=True) / (mx.sum(nf * nf, axis=1, keepdims=True) + 1e-8))
@@ -620,6 +630,15 @@ class CaramelEngine:
 
             self._flow_steps[batch_size] = mx.compile(step)
         return self._flow_steps[batch_size]
+
+    def _flow(self, x: mx.array, mu: mx.array, prefix_cond: mx.array) -> mx.array:
+        cp = self.model.estimator.cond_proj(prefix_cond)
+        both_mu = mx.concatenate([mu, mx.zeros_like(mu)], axis=0)
+        both_cond = mx.concatenate([cp, cp], axis=0)
+        step = self._get_flow_step(x.shape[0])
+        for dt, emb, w in self._jumps:
+            x = step(x, both_mu, emb, both_cond, w, dt)
+        return x
 
     def _get_ar_step(self, cache_len: int, batch_size: int = 1):
         key = (cache_len, batch_size)
@@ -644,14 +663,11 @@ class CaramelEngine:
             self._ar_steps[key] = mx.compile(step)
         return self._ar_steps[key]
 
-    def _prepare_prefix(self, text: str, voice: str, style: str, schedule: str):
+    def _prepare_prefix(self, text: str, voice: str, style: str):
         if voice not in self.voices:
             raise ValueError(f"Unknown voice {voice!r}. Choose from: {', '.join(VOICES)}")
         if style not in STYLES:
             raise ValueError(f"Unknown tone {style!r}. Choose from: {', '.join(STYLES)}")
-        if schedule not in SCHEDULES:
-            raise ValueError(f"Unknown schedule {schedule!r}. Choose from: {', '.join(SCHEDULES)}")
-
         prompt_text = f"({STYLES[style]}){text}" if STYLES[style] else text
         text_ids = self.tokenizer.encode(prompt_text) + [AUDIO_START_ID]
         v = self.voices[voice]
@@ -685,29 +701,17 @@ class CaramelEngine:
         prefix_cond = mx.zeros((1, self.patch_size, self.feat_dim), dtype=mx.bfloat16)
         return lm_h, res_h, prefix_cond, caches, prefix_len, cap, cache_len
 
-    def _patches(self, text: str, voice: str, seed: int, steps: int, style: str,
-                 schedule: str) -> Iterator[mx.array]:
-        lm_h, res_h, prefix_cond, caches, prefix_len, cap, cache_len = self._prepare_prefix(
-            text, voice, style, schedule
-        )
+    def _patches(self, text: str, voice: str, seed: int, style: str) -> Iterator[mx.array]:
+        lm_h, res_h, prefix_cond, caches, prefix_len, cap, cache_len = self._prepare_prefix(text, voice, style)
         m = self.model
         mx.random.seed(int(seed))
-        dts, ws, t_embs, zero = self._get_schedule(steps, schedule)
-        flow_step = self._get_flow_step(1)
         ar_step = self._get_ar_step(cache_len, 1)
         noise = mx.random.normal((cap, 1, self.patch_size, self.feat_dim), dtype=mx.bfloat16)
         mx.eval(lm_h, res_h, prefix_cond, noise, *caches)
 
         for i in range(cap):
             mu = mx.concatenate([m.lm_to_dit_proj(lm_h), m.res_to_dit_proj(res_h)], axis=-1).reshape(1, 2, -1)
-            both_mu = mx.concatenate([mu, mx.zeros_like(mu)], axis=0)
-            cp = m.estimator.cond_proj(prefix_cond)
-            both_cond = mx.concatenate([cp, cp], axis=0)
-
-            x = noise[i]
-            for j in range(zero, steps):
-                x = flow_step(x, both_mu, t_embs[j], both_cond, ws[j], dts[j])
-            pred = x
+            pred = self._flow(noise[i], mu, prefix_cond)
 
             out = ar_step(lm_h, pred, mx.array(prefix_len + i, dtype=mx.int32), *caches)
             stop, lm_h, res_h, caches = out[0], out[1], out[2], out[3:]
@@ -717,16 +721,14 @@ class CaramelEngine:
             if i > 2 and int(stop[0].item()) == 1:
                 break
 
-    def _patches_batch(self, text: str, voice: str, seed: int, steps: int, style: str,
-                       schedule: str, batch_size: int) -> list:
-        """Generate `batch_size` seeds in parallel using one shared prefix prefill."""
-        b = max(1, min(4, int(batch_size)))
-        if b == 1:
-            seq = list(self._patches(text, voice, seed, steps, style, schedule))
-            return [(mx.concatenate(seq, axis=1), True)]
+    def _patches_batch(self, text: str, voice: str, seed: int, style: str, batch_size: int) -> list:
+        """Generate `batch_size` seeds in parallel using one shared prefix prefill.
 
+        Candidate k uses seed + k. Returns (patches, stopped) per candidate; stopped is False for a cut-off take.
+        """
+        b = max(1, min(4, int(batch_size)))
         lm_h, res_h, prefix_cond, caches, prefix_len, cap, cache_len = self._prepare_prefix(
-            text, voice, style, schedule
+            text, voice, style
         )
         m = self.model
         lm_h = mx.repeat(lm_h, b, axis=0)
@@ -740,8 +742,6 @@ class CaramelEngine:
             noises.append(mx.random.normal((cap, 1, self.patch_size, self.feat_dim), dtype=mx.bfloat16))
         noise = mx.concatenate(noises, axis=1)
 
-        dts, ws, t_embs, zero = self._get_schedule(steps, schedule)
-        flow_step = self._get_flow_step(b)
         ar_step = self._get_ar_step(cache_len, b)
         mx.eval(lm_h, res_h, prefix_cond, noise, *caches)
 
@@ -752,14 +752,7 @@ class CaramelEngine:
 
         for i in range(cap):
             mu = mx.concatenate([m.lm_to_dit_proj(lm_h), m.res_to_dit_proj(res_h)], axis=-1).reshape(b, 2, -1)
-            both_mu = mx.concatenate([mu, mx.zeros_like(mu)], axis=0)
-            cp = m.estimator.cond_proj(prefix_cond)
-            both_cond = mx.concatenate([cp, cp], axis=0)
-
-            x = noise[i]
-            for j in range(zero, steps):
-                x = flow_step(x, both_mu, t_embs[j], both_cond, ws[j], dts[j])
-            pred = x
+            pred = self._flow(noise[i], mu, prefix_cond)
 
             out = ar_step(lm_h, pred, mx.array(prefix_len + i, dtype=mx.int32), *caches)
             stop, lm_h, res_h, caches = out[0], out[1], out[2], out[3:]
@@ -787,7 +780,7 @@ class CaramelEngine:
         """Yield contiguous mono samples as the model speaks, without writing a file."""
         state = {}
         pending = []
-        for patch in self._patches(text, voice, 697, 7, "normal", "cosine125_180"):
+        for patch in self._patches(text, voice, 697, "normal"):
             pending.append(patch)
             if len(pending) == 2:  # 320 ms of audio
                 yield self.vocoder.decode(mx.concatenate(pending, axis=1), state)
@@ -795,17 +788,18 @@ class CaramelEngine:
         if pending:
             yield self.vocoder.decode(pending[0], state)
 
+    def _decode(self, patches_mx: mx.array, stopped: bool) -> tuple:
+        # Chunked decoding is exact (causal state carries over) and halves peak memory.
+        state = {}
+        wav = np.concatenate([self.vocoder.decode(patches_mx[:, i:i + 8], state)
+                              for i in range(0, patches_mx.shape[1], 8)])
+        return np.array(patches_mx.astype(mx.float32), dtype=np.float32), wav, stopped
+
     def generate(self, text: str, voice: str = "caramel-2-female", seed: int = 697,
-                 steps: int = 16, style: str = "normal", schedule: str = "cosine125_180",
-                 output: Optional[Path] = None, best_of: int = 4) -> Tuple[Path, float, float]:
-        if steps < 2:
-            raise ValueError("steps must be at least 2.")
+                 style: str = "normal", output: Optional[Path] = None,
+                 best_of: int = 4) -> Tuple[Path, float, float]:
         t0 = time.perf_counter()
-        raw_cands = self._patches_batch(text, voice, seed, steps, style, schedule, best_of)
-        decoded = []
-        for patches_mx, stopped in raw_cands:
-            wav = self.vocoder.decode(patches_mx)
-            decoded.append((np.array(patches_mx.astype(mx.float32), dtype=np.float32), wav, stopped))
+        decoded = [self._decode(*take) for take in self._patches_batch(text, voice, seed, style, best_of)]
         best_idx = _score_candidates(decoded, self.voices[voice]["vec"], SAMPLE_RATE)
         wav = _master_audio(decoded[best_idx][1], SAMPLE_RATE)
         mx.clear_cache()
@@ -829,29 +823,25 @@ class CaramelEngine:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Caramel-2 speech synthesis on Apple Silicon (MLX).")
+    parser = argparse.ArgumentParser(description="Honey TTS v1 speech synthesis on Apple Silicon (MLX).")
     parser.add_argument("text", help="Text to speak (supports natural punctuation, um/uh, and <p:200>/<p:500>/<p:900>).")
     parser.add_argument("-v", "--voice", choices=VOICES, default="caramel-2-female", help="Voice (default: caramel-2-female).")
     parser.add_argument("--tone", choices=tuple(STYLES), default="normal", help="Delivery tone (default: normal).")
-    parser.add_argument("--schedule", choices=tuple(SCHEDULES), default="cosine125_180", help="Guidance schedule.")
     parser.add_argument("-o", "--output", type=Path, help="Output file name, saved inside generations/ (or a full path).")
     parser.add_argument("--seed", type=int, default=697, help="Random seed (default: 697).")
-    parser.add_argument("--steps", type=int, default=16, help="Flow steps (default: 16; 10 is faster).")
     parser.add_argument("--best-of", type=int, default=4, choices=(1, 2, 3, 4),
                         help="Parallel candidates to generate and auto-select from (default: 4).")
+    parser.add_argument("--weights", type=Path, default=WEIGHTS, help="Honey TTS weights folder (default: weights).")
     args = parser.parse_args()
 
     if not args.text.strip():
         parser.error("there is no text to speak")
-    if args.steps < 2:
-        parser.error("--steps must be at least 2")
-    if not (WEIGHTS / "model.safetensors").exists():
-        parser.error(f"the model isn't in {WEIGHTS}. README.md has the download command.")
+    if not (args.weights / "model.safetensors").exists():
+        parser.error(f"the model isn't in {args.weights}. README.md has the download command.")
 
-    engine = CaramelEngine()
-    path, duration, elapsed = engine.generate(args.text, voice=args.voice, seed=args.seed, steps=args.steps,
-                                              style=args.tone, schedule=args.schedule, output=args.output,
-                                              best_of=args.best_of)
+    engine = CaramelEngine(args.weights)
+    path, duration, elapsed = engine.generate(args.text, voice=args.voice, seed=args.seed, style=args.tone,
+                                              output=args.output, best_of=args.best_of)
     print(f"Saved {path} ({duration:.2f}s audio in {elapsed:.2f}s)")
 
 

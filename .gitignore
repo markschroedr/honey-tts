@@ -1,3 +1,4 @@
+# Modified for the Honey TTS fork: exclude local model and training artifacts.
 .venv/
 __pycache__/
 *.pyc
@@ -5,3 +6,8 @@ __pycache__/
 generations/
 weights/
 *.safetensors
+.cache/
+weights-*/
+/training-data/
+*.pt
+*.npz

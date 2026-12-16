@@ -1,4 +1,4 @@
-"""Caramel-2's local web page."""
+"""Modified Caramel-2 local web page for the fixed Honey TTS sampler."""
 
 import argparse
 import json
@@ -20,7 +20,7 @@ HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Caramel-2</title>
+<title>Honey TTS</title>
 <style>
   :root {
     --serif: "Linux Libertine", Georgia, Times, "Source Serif Pro", serif;
@@ -211,7 +211,7 @@ HTML = r"""<!doctype html>
 <body>
 <main>
   <div class="top">
-    <h1>Caramel-2</h1>
+    <h1>Honey TTS</h1>
     <button type="button" class="link-btn theme-toggle" id="themeBtn">dark</button>
   </div>
   <p class="subtitle">Local speech synthesis on Apple Silicon. Outputs are saved to <code>generations/</code>.</p>
@@ -266,23 +266,9 @@ HTML = r"""<!doctype html>
     <details>
       <summary>Sampling options</summary>
       <div class="adv">
-        <label>Guidance
-          <select id="schedule" name="schedule">
-            <option value="cosine125_180" selected>Cosine 1.25 → 1.80 (default)</option>
-            <option value="cosine130_185">Cosine 1.30 → 1.85 (crisp)</option>
-            <option value="linear120_185">Linear 1.20 → 1.85</option>
-            <option value="flat125">Flat 1.25 (relaxed)</option>
-          </select>
-        </label>
-        <label>Steps
-          <select id="steps" name="steps">
-            <option value="16" selected>16 (best quality)</option>
-            <option value="10">10 (faster)</option>
-          </select>
-        </label>
         <label>Best of
           <select id="best_of" name="best_of">
-            <option value="4" selected>4 (auto-select cleanest)</option>
+            <option value="4" selected>4 (automatic selection)</option>
             <option value="2">2 (balanced)</option>
             <option value="1">1 (single seed)</option>
           </select>
@@ -354,12 +340,13 @@ function renderList(items, autoplayName = null) {
   }
   const rows = items.map(it => `
     <tr>
-      <td class="mono">${it.name}</td>
+      <td class="mono"></td>
       <td>${it.duration.toFixed(2)} s</td>
       <td><audio controls preload="metadata" src="/generations/${encodeURIComponent(it.name)}" ${it.name === autoplayName ? 'autoplay' : ''}></audio></td>
-      <td><a href="/generations/${encodeURIComponent(it.name)}" download="${it.name}">Download</a></td>
+      <td><a href="/generations/${encodeURIComponent(it.name)}" download>Download</a></td>
     </tr>`).join('');
   listEl.innerHTML = `<table class="wikitable"><thead><tr><th>File</th><th>Length</th><th>Audio</th><th>Save</th></tr></thead><tbody>${rows}</tbody></table>`;
+  listEl.querySelectorAll('td.mono').forEach((cell, i) => { cell.textContent = items[i].name; });
 }
 
 async function loadList(autoplayName = null) {
@@ -372,11 +359,9 @@ form.onsubmit = async (e) => {
   e.preventDefault();
   const voice = form.elements.voice.value;
   const style = document.getElementById('style').value;
-  const schedule = document.getElementById('schedule').value;
-  const steps = Number(document.getElementById('steps').value) || 16;
   const best_of = Number(document.getElementById('best_of').value) || 4;
   const text = textEl.value.trim();
-  const seed = Number(document.getElementById('seed').value) || 697;
+  const seed = Number(document.getElementById('seed').value || 697);
   if (!text) return;
   submitBtn.disabled = true;
   statusEl.className = '';
@@ -385,7 +370,7 @@ form.onsubmit = async (e) => {
     const res = await fetch('/api/generate', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text, voice, style, schedule, steps, seed, best_of}),
+      body: JSON.stringify({text, voice, style, seed, best_of}),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Generation failed.');
@@ -461,13 +446,11 @@ class Handler(BaseHTTPRequestHandler):
             text = str(req.get("text", "")).strip()
             voice = req.get("voice", VOICES[0])
             style = req.get("style", "normal")
-            schedule = req.get("schedule", "cosine125_180")
-            steps = int(req.get("steps", 16))
             seed = int(req.get("seed", 697))
             best_of = max(1, min(4, int(req.get("best_of", 4))))
             path, duration, elapsed = self.server.model.submit(
                 self.server.engine.generate,
-                text, voice=voice, seed=seed, steps=steps, style=style, schedule=schedule, best_of=best_of,
+                text, voice=voice, seed=seed, style=style, best_of=best_of,
             ).result()
             body = json.dumps({"name": path.name, "duration": duration, "elapsed": elapsed}).encode("utf-8")
             self._send(200, "application/json", body)
@@ -485,7 +468,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Caramel-2 local web interface.")
+    parser = argparse.ArgumentParser(description="Honey TTS local web interface.")
     parser.add_argument("--port", type=int, default=7860)
     args = parser.parse_args()
     try:
@@ -493,7 +476,7 @@ def main():
     except OSError as exc:
         parser.error(f"can't use port {args.port} ({exc.strerror}). Try another one with --port.")
 
-    print("Loading Caramel-2...", flush=True)
+    print("Loading Honey TTS...", flush=True)
     t0 = time.perf_counter()
     # MLX arrays belong to the thread that made them, so one thread loads and runs the model.
     model = ThreadPoolExecutor(max_workers=1)

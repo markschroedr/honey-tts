@@ -1,178 +1,89 @@
-# Caramel-2, a voice model that runs on your MacBook
+# Honey TTS
 
-![Caramel-2](cover.png)
+**Experimental v1 · Unofficial fork.** This project is not affiliated with or endorsed by Cloudy.
 
-**Caramel-2 is a 1.1B parameter text-to-speech model that we believe is the current state-of-the-art at producing human-sounding audio.** It's free, open source and runs on consumer-grade hardware.
+**Quality in v1:** Some takes sound worse than the original Caramel-2. In single-take mode, Honey TTS garbled “I had to guess” in **Coffee** and changed voices in **The old piano**. Best-of-four can help, but it can still pick a flawed take.
 
-You type a sentence and it says it like a person would. It can laugh, hesitate and stutter the way humans do. There are two English voices, one female and one male, and everything runs offline on a Mac with Apple Silicon.
+Honey TTS is an English text-to-speech fork of [Caramel-2](https://github.com/naklecha/caramel-2) by [Cloudy](https://cloudy.so) and [@naklecha](https://github.com/naklecha). It runs locally on Apple Silicon with MLX. Two voices, six tones, 48 kHz WAV output.
 
-It was built entirely on [Cloudy](https://cloudy.so).
+Honey TTS uses a modified version of Cloudy’s Caramel-2 decoder. We trained it to make **six guided jumps instead of fifteen** per 160 ms of speech. The transformer weights use 8-bit quantization. The vocoder decodes short chunks to reduce peak memory.
 
-- [Listen to it](https://cloudy.so/caramel), the post has 16 clips
-- [Download the model](https://huggingface.co/naklecha/caramel-2) from Hugging Face
-- It's free to use, including commercially
+## Compare the two models
 
-## set it up
+Each file plays **Caramel-2 first, Honey TTS second**, with 450 ms of silence between them. Both models used the same text, voice, tone, seed and number of takes.
 
-The easy way is to let your coding agent do it. Copy this prompt into Claude Code, Codex or Cursor. It asks what you want to make first, then sets everything up. If you don't have a Mac, it can try to get Caramel-2 running on what you do have, like an NVIDIA GPU. We've only tested it on Macs.
+- **Best of four (default):** We revisited three prompts with noticeable single-take issues. Each model generated four candidates and picked one automatically. We kept both picks without substituting a better take by ear.
+- **Single take (fast):** All eight recordings from the speed benchmark, with selection off. Changing the batch size changes the recordings even at the same seed.
 
-```text
-Help me set up Caramel-2 and make something magical with it. Caramel-2 is a free, open source text-to-speech model that sounds like a real person talking. You handle the setup, I'll bring the ideas.
+| Prompt | Voice | Tone | Seed | Best of four | Single take |
+| --- | --- | --- | ---: | --- | --- |
+| Last train | female | normal | 19 | [Play pair](comparisons/best-of-4/train.wav) | [Play pair](comparisons/train.wav) |
+| The old piano | male | thinking | 42 | [Play pair](comparisons/best-of-4/piano.wav) | [Play pair](comparisons/piano.wav) |
+| Eclipse | female | excited | 27 | — | [Play pair](comparisons/moon.wav) |
+| Wrong file | male | normal | 333 | — | [Play pair](comparisons/debug.wav) |
+| The lighthouse | female | serious | 55 | — | [Play pair](comparisons/lighthouse.wav) |
+| Coffee | male | happy | 76 | [Play pair](comparisons/best-of-4/coffee.wav) | [Play pair](comparisons/coffee.wav) |
+| Memory | female | thinking | 127 | — | [Play pair](comparisons/memory.wav) |
+| Orbit | male | serious | 928 | — | [Play pair](comparisons/orbit.wav) |
 
-What it can do:
-- Two English voices in one model, caramel-2-female and caramel-2-male, so two people can talk to each other.
-- Six tones: normal, thinking, happy, excited, serious and shout.
-- Pauses. Write <p:200>, <p:500> or <p:900> in the text for a short, medium or long one. They are hints, so the exact length varies.
-- Hesitations and stutters. Type them the way people say them, like "um," or "I... I think so".
-- Laughs and breaths. They come from the model when the line calls for them. There is no tag for them.
-- A different take of the same line with another --seed. By default it makes four takes and keeps the cleanest. --best-of 1 makes one, about twice as fast.
-- Streaming from Python, so audio starts playing while the rest is still being made. On an M3 Pro the first sound takes about 0.2 seconds.
-- A local web page where I can type text, pick a voice and a tone, and hear it. Start it with .venv/bin/python web.py.
-- It saves 48 kHz WAV files, and everything runs offline.
+These examples show what can go wrong, not how often. Listen before using a take. If the voice shifts or a word sounds wrong, try another seed.
 
-1. Look at my computer before you install anything. Caramel-2 is built for MacBooks and other Macs with Apple Silicon, and needs about 4 GB of free disk space.
+**Selection is optional.** Use `--best-of 1` for speed or `--best-of 4` for automatic selection. Neither guarantees a clean read. A separate on-demand retry prototype missed both Coffee and Piano, so we left it out of v1.
 
-2. Then talk to me, in one short message:
-   - Tell me in a few friendly sentences what Caramel-2 can do, and that we can build something magical with it.
-   - Give me three or four ideas. If you already know what I'm working on, fit them to that. Some starting points: a bedtime story with my kid's name in it, a phone call between two old friends, a tiny podcast about something I love, a voice for my app or game.
-   - Ask me what topic I want to hear first, and whether I have something bigger in mind.
-   - If this isn't a Mac with Apple Silicon, say so kindly. Explain that Caramel-2 is built for MacBooks and can be ported to other hardware, such as an NVIDIA GPU, and ask if I'd like you to do that.
-   Wait for my answer. If I have no topic, pick a fun one yourself.
+## Run on a Mac
 
-3. Set it up. On a Mac, check for git, uv and ffmpeg, and install any that are missing with Homebrew. Then run:
-   git clone https://github.com/naklecha/caramel-2.git
-   cd caramel-2
-   uv venv --python 3.12 .venv
-   uv pip install --python .venv/bin/python -r requirements.txt
-   .venv/bin/hf download naklecha/caramel-2 config.json tokenizer.json model.safetensors vocoder.safetensors voices.safetensors --local-dir weights
-   The model is about 2.4 GB. Read README.md while it downloads.
-
-   If I said yes to a port, get the code and the model the same way, but leave mlx out of the install. On Linux with an NVIDIA GPU, first try MLX's own CUDA build, mlx[cuda] at the version in requirements.txt. caramel.py may run on it with few changes. If that doesn't work, or on other hardware, rewrite the MLX parts in PyTorch. The whole model is in caramel.py and the weights are ordinary safetensors files. Nobody has tested Caramel-2 off a Mac yet, so tell me how it goes, and check that the speech is clear and says the right words before you call it done.
-
-4. Make the first recording about my topic. Write a short script the way people really talk, with a hesitation, a pause or a change of tone where it fits, and use both voices if it suits the topic. Make each line its own file, one to three sentences long, since long text causes more mistakes. Write numbers out as words. For example:
-   .venv/bin/python caramel.py --tone happy -o 01.wav "Wait, hold on... you actually got the apartment?"
-   .venv/bin/python caramel.py --voice caramel-2-male -o 02.wav "I did. <p:500> I, um... I still can't believe it."
-   Files are saved in generations/. Join the lines with ffmpeg and play the result for me, with afplay on a Mac. If a line sounds off, try another seed.
-
-5. Ask me what I think and what we should make next, then help me build it. For anything with many lines, use CaramelEngine from Python so the model loads only once. Tell me where everything is installed and how to make it say anything I want.
-
-If something fails, fix it and try again, or tell me exactly what is blocking you. Don't ask me to paste passwords, keys or tokens into this chat.
-```
-
-### or do it by hand
-
-You need a Mac with Apple Silicon, about 4 GB of free disk space, and `uv` and `ffmpeg` (`brew install uv ffmpeg`).
+Use an Apple Silicon Mac with [uv](https://docs.astral.sh/uv/) and [ffmpeg](https://ffmpeg.org/). Download [Honey TTS weights and samples](https://huggingface.co/markshugging/honey-tts), not the original Caramel-2 checkpoint. The first setup needs a connection; generation runs offline.
 
 ```bash
-git clone https://github.com/naklecha/caramel-2.git
-cd caramel-2
+git clone https://github.com/markschroedr/honey-tts.git
+cd honey-tts
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
-
-# download the model, about 2.4 GB
-.venv/bin/hf download naklecha/caramel-2 config.json tokenizer.json model.safetensors vocoder.safetensors voices.safetensors --local-dir weights
+.venv/bin/hf download markshugging/honey-tts \
+  config.json tokenizer.json model.safetensors voices.safetensors vocoder.safetensors SHA256SUMS \
+  --local-dir weights
+(cd weights && shasum -a 256 -c SHA256SUMS)
+.venv/bin/python caramel.py --best-of 1 --voice caramel-2-male --seed 333 -o debug.wav \
+  "I spent three hours looking for a bug in the code. Turns out I was running the wrong file."
 ```
 
-## make it talk
+Open `generations/debug.wav`. For the local web UI, run `.venv/bin/python web.py` and visit [127.0.0.1:7860](http://127.0.0.1:7860).
 
-```bash
-.venv/bin/python caramel.py "Hey, um... I'm Caramel. This is actually my voice."
-```
+- **Selection:** `--best-of 4` (default) ranks four candidates using Cloudy’s acoustic score. Use `--best-of 1` for the fastest output without selection.
+- **Voice:** `caramel-2-female` (default) or `caramel-2-male`. Change `--seed` for another delivery.
+- **Tone:** `normal`, `thinking`, `happy`, `excited`, `serious`, `shout`. Try `--tone thinking`.
+- **Pauses:** insert `<p:200>`, `<p:500>` or `<p:900>` inside quoted text. Durations are approximate.
+- **Sampler:** the checkpoint fixes the guidance schedule and step count. The original `--steps` and `--schedule` switches do not apply.
 
-That saves a WAV file in `generations/`. Here's the male voice, and a tone:
-
-```bash
-.venv/bin/python caramel.py --voice caramel-2-male "Wait, hold on... you actually got the apartment?"
-.venv/bin/python caramel.py --tone happy "I can't believe you remembered."
-```
-
-## what you can change
-
-| | what to write |
-| --- | --- |
-| voice | `--voice caramel-2-female` (default) or `--voice caramel-2-male` |
-| tone | `--tone normal`, `thinking`, `happy`, `excited`, `serious` or `shout` |
-| hesitations | just type them, like `um,` or `I... I think so` |
-| pauses | `<p:200>`, `<p:500>` or `<p:900>` in the text, for a short, medium or long pause |
-| a different take | `--seed 42`, or any other number |
-| speed | `--best-of 1` makes one take instead of four |
-| file name | `-o hello.wav` |
-
-The pauses are hints, not timers. We measured 145 takes and only 23 landed within 0.1 seconds of the number we asked for, so if the length matters, try a few seeds.
-
-By default Caramel-2 makes four takes of every line and keeps the cleanest one.
-
-## how fast it is
-
-Measured on a MacBook Pro with an M3 Pro chip:
-
-| text | audio | time to make it (default, four takes) | with `--best-of 1` |
-| --- | ---: | ---: | ---: |
-| 5 words | about 2 s | 4.5 s | 2.8 s |
-| 14 words | about 3.5 s | 7.7 s | 3.5 s |
-| 32 words | about 9 s | 17.7 s | 9.6 s |
-
-So one take is ready in about the time it takes to play, and the default takes about twice as long.
-
-If you stream it from Python, **you hear the first sound after about 0.2 seconds**, and it makes audio almost twice as fast as it plays. Streaming makes one quicker take, so it skips the "keep the cleanest one" step.
-
-It used up to 5.3 GB of memory in these tests. Each time is the average of six runs, after the model has loaded.
-
-## how good it is
-
-We had each voice read 90 passages, almost 20,000 words in total. A speech recognizer wrote down what it heard, and we compared that with the original text. These are all first attempts, nothing was retried or picked by hand.
-
-| | female | male | both |
-| --- | ---: | ---: | ---: |
-| words it got wrong | 3.06% | 4.13% | **3.60%** |
-| naturalness (UTMOS, 1 to 5) | 3.70 | 3.78 | **3.74** |
-| words per minute | 206 | 205 | 206 |
-
-UTMOS is a model that predicts how natural a recording sounds to people. Higher is better.
-
-Here's the same test split by what it was reading:
-
-| | words tested | words it got wrong | naturalness |
-| --- | ---: | ---: | ---: |
-| scripted calls | 1,420 | 1.5% | 4.08 |
-| essays | 5,756 | 1.6% | 3.32 |
-| everyday calls | 2,552 | 1.6% | 3.80 |
-| short exchanges | 990 | 2.1% | 3.81 |
-| new conversations | 3,726 | 2.2% | 3.86 |
-| long replies | 4,944 | 8.5% | 3.33 |
-| numbers and letters | 304 | 10.2% | 3.89 |
-
-### what it's bad at
-
-- **Long replies.** They cause 59% of all the mistakes. Short exchanges do much better, so split long text into shorter pieces.
-- **Numbers and letters.** It gets about 1 in 10 wrong, so listen back to phone numbers and codes.
-- **Other languages.** It only speaks English.
-
-We haven't compared it side by side with other voice models yet. "State-of-the-art" is what we believe after listening to it a lot, so [have a listen](https://cloudy.so/caramel) and decide for yourself.
-
-## use it from python
+For repeated calls, load the weights once:
 
 ```python
 from caramel import CaramelEngine
 
 engine = CaramelEngine()
-path, seconds, took = engine.generate(
-    "Honestly, you can make me say anything.",
-    voice="caramel-2-female",
-    style="happy",
-)
+path, seconds, elapsed = engine.generate("Where did we leave the keys?", best_of=1)
+# Or consume raw mono float32 chunks at 48 kHz, without ranking or mastering.
+for chunk in engine.stream("The next train leaves in five minutes."):
+    print(chunk.shape)
 ```
 
-To play audio while it's still being made, use `engine.stream(text, voice)`. It gives you chunks of 48 kHz mono audio.
+## Speed on a 16 GB M4 MacBook Air
 
-## use it in your browser
+| Eight prompts, one take each | Caramel-2 | Honey TTS v1 |
+| --- | ---: | ---: |
+| Generated speech | 51.52 s | 53.12 s |
+| Time to generate | 63.18 s | 24.72 s |
+| Seconds per second of speech | 1.226 | 0.465 |
+| Peak MLX allocation | 4.77 GB | 1.76 GB |
 
-```bash
-.venv/bin/python web.py
-```
+That's **2.6× the audio throughput** on this small run. Same text, voice, tone and seed per pair; MLX 0.32.5, warm models, WAV writing included. Peak MLX allocation is not total system memory. This measures single takes, not the default four-take mode.
 
-Open http://127.0.0.1:7860, type some text, pick a voice and a tone, and press Generate. It works offline too.
 
-## license
+[Prompts, seeds and raw results](benchmark.json) · [Training recipe and code](training/README.md) · [Original demo](https://cloudy.so/caramel)
 
-Apache 2.0. You can use it, change it, fine-tune it and sell things made with it. If you share the model or something built from it, keep the [LICENSE](LICENSE) and [NOTICE](NOTICE) files and credit [Cloudy](https://cloudy.so).
+## Credits and license
+
+- [Caramel-2](https://huggingface.co/naklecha/caramel-2) by Cloudy Softwares Inc., distilled from [VoxCPM2](https://github.com/OpenBMB/VoxCPM) by OpenBMB.
+- Training prompts: English text from [Emilia-YODAS](https://huggingface.co/datasets/amphion/Emilia-Dataset) by Amphion, via a [CSV mirror](https://huggingface.co/datasets/Vyvo-Research/emilia-yodas-en-csv). Amphion lists the Emilia-YODAS subset as [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the mirror does not independently state a license. Selected and tokenized text only; no dataset recordings or transcripts included.
+- Mark Schröder: direction and listening. Claude Opus 5.5 (Anthropic) and GPT-6.3 Astra (OpenAI): engineering and evaluation. Astra also screened audio blind.
+- Modified decoder weights, quantization, configuration, inference code and local UI. Apache 2.0. Retain [LICENSE](LICENSE), [NOTICE](NOTICE) and credit to [Cloudy](https://cloudy.so).

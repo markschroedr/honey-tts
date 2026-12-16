@@ -1,0 +1,145 @@
+{
+  "platform": "M4 MacBook Air, 16 GB",
+  "mlx": "0.32.5",
+  "upstream": "f44268ee688ffb1d857c65905e0e35a5e5dd30f8",
+  "best_of": 1,
+  "method": "Fresh process per four prompts. Warm up on The room is quiet. Reset peak. Order: stock 1–4, Honey TTS 1–4, Honey TTS 5–8, stock 5–8. CaramelEngine.generate elapsed includes WAV output.",
+  "clips": [
+    {
+      "id": "train",
+      "text": "We missed the last train. <p:500> The good news is, we have the whole city to ourselves until sunrise.",
+      "voice": "caramel-2-female",
+      "tone": "normal",
+      "seed": 19,
+      "stock": {
+        "audio_seconds": 5.92,
+        "elapsed_seconds": 6.99958,
+        "mlx_peak_bytes_so_far": 3965861232
+      },
+      "honey": {
+        "audio_seconds": 6.4,
+        "elapsed_seconds": 3.64377,
+        "mlx_peak_bytes_so_far": 1758311452
+      }
+    },
+    {
+      "id": "piano",
+      "text": "You know what I miss? That old piano in the kitchen. Half the keys were broken, but somehow it sounded right.",
+      "voice": "caramel-2-male",
+      "tone": "thinking",
+      "seed": 42,
+      "stock": {
+        "audio_seconds": 4.96,
+        "elapsed_seconds": 5.81654,
+        "mlx_peak_bytes_so_far": 3965861232
+      },
+      "honey": {
+        "audio_seconds": 6.08,
+        "elapsed_seconds": 2.76272,
+        "mlx_peak_bytes_so_far": 1758819132
+      }
+    },
+    {
+      "id": "moon",
+      "text": "Wait, look at the moon! You can actually see the shadow moving across it.",
+      "voice": "caramel-2-female",
+      "tone": "excited",
+      "seed": 27,
+      "stock": {
+        "audio_seconds": 3.52,
+        "elapsed_seconds": 4.2078,
+        "mlx_peak_bytes_so_far": 3965861232
+      },
+      "honey": {
+        "audio_seconds": 3.68,
+        "elapsed_seconds": 1.69501,
+        "mlx_peak_bytes_so_far": 1758829340
+      }
+    },
+    {
+      "id": "debug",
+      "text": "I spent three hours looking for a bug in the code. Turns out I was running the wrong file.",
+      "voice": "caramel-2-male",
+      "tone": "normal",
+      "seed": 333,
+      "stock": {
+        "audio_seconds": 5.6,
+        "elapsed_seconds": 6.75967,
+        "mlx_peak_bytes_so_far": 3965861232
+      },
+      "honey": {
+        "audio_seconds": 5.6,
+        "elapsed_seconds": 2.51805,
+        "mlx_peak_bytes_so_far": 1758829340
+      }
+    },
+    {
+      "id": "lighthouse",
+      "text": "For the first time in ninety years, the lighthouse went dark. By morning, every boat in the harbor was gone.",
+      "voice": "caramel-2-female",
+      "tone": "serious",
+      "seed": 55,
+      "honey": {
+        "audio_seconds": 6.24,
+        "elapsed_seconds": 2.80419,
+        "mlx_peak_bytes_so_far": 1758195100
+      },
+      "stock": {
+        "audio_seconds": 6.4,
+        "elapsed_seconds": 7.80329,
+        "mlx_peak_bytes_so_far": 4093263216
+      }
+    },
+    {
+      "id": "coffee",
+      "text": "Oh, I made you coffee. I had to guess how much milk you wanted, so, um, it might be more of a milkshake.",
+      "voice": "caramel-2-male",
+      "tone": "happy",
+      "seed": 76,
+      "honey": {
+        "audio_seconds": 6.24,
+        "elapsed_seconds": 2.82909,
+        "mlx_peak_bytes_so_far": 1758801628
+      },
+      "stock": {
+        "audio_seconds": 6.72,
+        "elapsed_seconds": 9.19875,
+        "mlx_peak_bytes_so_far": 4178886000
+      }
+    },
+    {
+      "id": "memory",
+      "text": "I keep coming back to this idea that a memory changes a little every time you tell the story. What if the version I remember is just the one I told most often?",
+      "voice": "caramel-2-female",
+      "tone": "thinking",
+      "seed": 127,
+      "honey": {
+        "audio_seconds": 10.56,
+        "elapsed_seconds": 4.67953,
+        "mlx_peak_bytes_so_far": 1758869020
+      },
+      "stock": {
+        "audio_seconds": 8.96,
+        "elapsed_seconds": 10.89102,
+        "mlx_peak_bytes_so_far": 4773428592
+      }
+    },
+    {
+      "id": "orbit",
+      "text": "An astronaut in orbit is falling towards Earth all the time. The trick is moving sideways fast enough to keep missing it.",
+      "voice": "caramel-2-male",
+      "tone": "serious",
+      "seed": 928,
+      "honey": {
+        "audio_seconds": 8.32,
+        "elapsed_seconds": 3.78527,
+        "mlx_peak_bytes_so_far": 1758882716
+      },
+      "stock": {
+        "audio_seconds": 9.44,
+        "elapsed_seconds": 11.50223,
+        "mlx_peak_bytes_so_far": 4773428592
+      }
+    }
+  ]
+}
