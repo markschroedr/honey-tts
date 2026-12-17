@@ -1,12 +1,12 @@
-"""Honey TTS v1. Modified Caramel-2: Q8 loading, six guided jumps, chunked decoding."""
+"""Honey TTS v1.1. Modified Caramel-2: Q8, six guided jumps, chunked decoding and voice continuation."""
 
 import argparse
 import json
 import math
 import re
-import shutil
 import subprocess
 import time
+from io import BytesIO
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
 
@@ -31,6 +31,7 @@ STYLES = {
     "shout": "shouting loudly, projecting the voice over a long distance",
 }
 SAMPLE_RATE = 48000
+OPENING = "You know what?"
 
 BOS_ID = 1
 AUDIO_START_ID = 101
@@ -398,6 +399,29 @@ class CaramelVocoder:
 # Output Voice Conditioning & Loudness Mastering
 # ---------------------------------------------------------------------------
 
+def _trim_start(wav: np.ndarray) -> np.ndarray:
+    # Keep 80 ms before the first 10 ms frame above -56 dBFS to protect soft consonants.
+    frame = SAMPLE_RATE // 100
+    rms = np.sqrt(np.mean(wav.reshape(-1, frame) ** 2, axis=1))
+    first = int(np.argmax(rms > 10 ** (-56 / 20)))
+    return wav[max(0, first - 8) * frame:]
+
+
+def _save_audio(path: Path, wav: np.ndarray) -> None:
+    # Keep the Opus conditioning, but only decode it again for explicit WAV output.
+    encoded = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-nostdin", "-f", "f32le", "-ar", str(SAMPLE_RATE), "-ac", "1",
+         "-i", "-", "-c:a", "libopus", "-application", "voip", "-b:a", "48k", "-frame_duration", "20",
+         "-vbr", "on", "-f", "ogg", "-"],
+        input=wav.astype("<f4", copy=False).tobytes(),
+    )
+    if path.suffix.lower() == ".wav":
+        pcm, rate = sf.read(BytesIO(encoded), dtype="float32")
+        sf.write(str(path), pcm, rate, subtype="PCM_24")
+    else:
+        path.write_bytes(encoded)
+
+
 def _master_audio(audio: np.ndarray, rate: int = SAMPLE_RATE, target_lufs: float = -16.0) -> np.ndarray:
     x = np.asarray(audio, dtype=np.float64)
     if np.max(np.abs(x)) < 0.001:
@@ -412,20 +436,6 @@ def _master_audio(audio: np.ndarray, rate: int = SAMPLE_RATE, target_lufs: float
     mid = -2.0 * math.cos(w)
     y = signal.lfilter([1.0 + alpha * a, mid, 1.0 - alpha * a],
                        [1.0 + alpha / a, mid, 1.0 - alpha / a], y)
-
-    # Output voice conditioning
-    ffmpeg = shutil.which("ffmpeg") or ("/opt/homebrew/bin/ffmpeg" if Path("/opt/homebrew/bin/ffmpeg").exists() else None)
-    if ffmpeg:
-        scale = min(1.0, 0.80 / max(float(np.max(np.abs(y))), 1e-9))
-        fmt = ["-f", "f32le", "-ar", str(rate), "-ac", "1"]
-        ff = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error"]
-        enc = subprocess.check_output(
-            ff + fmt + ["-i", "-", "-c:a", "libopus", "-application", "voip", "-b:a", "48k",
-                        "-frame_duration", "20", "-vbr", "on", "-f", "ogg", "-"],
-            input=(y * scale).astype("<f4").tobytes(),
-        )
-        dec = subprocess.check_output(ff + ["-f", "ogg", "-c:a", "libopus", "-i", "-"] + fmt + ["-"], input=enc)
-        y = np.frombuffer(dec, "<f4").astype(np.float64)[:len(y)] / scale
 
     # Single-gain -16 LUFS normalization with smooth transient true-peak limiter (preserves natural dynamics)
     padded = np.pad(y, (0, max(0, round(rate * 0.4) - len(y))))
@@ -590,6 +600,7 @@ class CaramelEngine:
 
         self.tokenizer = CaramelTokenizer(weights_dir / "tokenizer.json")
         raw_voices = mx.load(str(weights_dir / "voices.safetensors"))
+        self.openings = mx.load(str(ROOT / "openings.safetensors"))
         self.voices: Dict[str, Dict[str, object]] = {
             v: {
                 "bk": raw_voices[f"{v}.bk"].astype(mx.bfloat16),
@@ -668,18 +679,23 @@ class CaramelEngine:
             raise ValueError(f"Unknown voice {voice!r}. Choose from: {', '.join(VOICES)}")
         if style not in STYLES:
             raise ValueError(f"Unknown tone {style!r}. Choose from: {', '.join(STYLES)}")
-        prompt_text = f"({STYLES[style]}){text}" if STYLES[style] else text
-        text_ids = self.tokenizer.encode(prompt_text) + [AUDIO_START_ID]
+        if not text.strip():
+            raise ValueError("Input text cannot be empty.")
+        tone = f"({STYLES[style]})" if STYLES[style] else ""
+        opening = self.openings[voice]
+        text_ids = self.tokenizer.encode(f"{tone}{OPENING} {text}") + [AUDIO_START_ID]
         v = self.voices[voice]
         ref_prefix_len = int(v["bk"].shape[3])
-
         prefix_len = ref_prefix_len + len(text_ids)
-        cap = min(4096, 6 * (len(text_ids) - 1) + 10)
+        target_start = prefix_len + len(opening)
+        if target_start >= self.max_length:
+            raise ValueError("Text too long for the model context.")
+        # Keep the target noise shape independent of the hidden opening.
+        cap = min(4096, 6 * len(self.tokenizer.encode(tone + text)) + 10, self.max_length - target_start)
         cache_len = 512
-        while cache_len < prefix_len + cap + 4:
+        while cache_len < target_start + cap + 4:
             cache_len *= 2
         cache_len = min(cache_len, self.max_length)
-        cap = min(cap, max(1, cache_len - prefix_len - 1))
 
         m = self.model
         tok_mx = mx.array(np.array(text_ids, dtype=np.int32)[None, :], dtype=mx.int32)
@@ -688,8 +704,7 @@ class CaramelEngine:
         lm_h = enc_out[:, -1, :]
 
         res_in = m.fusion_concat_proj(mx.concatenate([enc_out, mx.zeros_like(enc_out)], axis=-1))
-        res_out, res_kvs = m.residual_lm(res_in, causal=True, past_kvs=(v["rk"], v["rv"]), pos_offset=ref_prefix_len)
-        res_h = res_out[:, -1, :]
+        _, res_kvs = m.residual_lm(res_in, causal=True, past_kvs=(v["rk"], v["rv"]), pos_offset=ref_prefix_len)
 
         pad = cache_len - prefix_len
         caches = (
@@ -698,8 +713,12 @@ class CaramelEngine:
             *[mx.pad(kv[0], [(0, 0), (0, 0), (0, pad), (0, 0)]) for kv in res_kvs],
             *[mx.pad(kv[1], [(0, 0), (0, 0), (0, pad), (0, 0)]) for kv in res_kvs],
         )
-        prefix_cond = mx.zeros((1, self.patch_size, self.feat_dim), dtype=mx.bfloat16)
-        return lm_h, res_h, prefix_cond, caches, prefix_len, cap, cache_len
+        # Replay the stored speech once, before branching into any additional takes.
+        step = self._get_ar_step(cache_len, 1)
+        for i, patch in enumerate(opening):
+            pos = mx.array(prefix_len + i, dtype=mx.int32)
+            _, lm_h, res_h, *caches = step(lm_h, patch[None], pos, *caches)
+        return lm_h, res_h, opening[-1:], caches, target_start, cap, cache_len
 
     def _patches(self, text: str, voice: str, seed: int, style: str) -> Iterator[mx.array]:
         lm_h, res_h, prefix_cond, caches, prefix_len, cap, cache_len = self._prepare_prefix(text, voice, style)
@@ -778,7 +797,10 @@ class CaramelEngine:
 
     def stream(self, text: str, voice: str = VOICES[0]) -> Iterator[np.ndarray]:
         """Yield contiguous mono samples as the model speaks, without writing a file."""
+        if voice not in self.voices:
+            raise ValueError(f"Unknown voice {voice!r}. Choose from: {', '.join(VOICES)}")
         state = {}
+        self.vocoder.decode(self.openings[voice].reshape(1, -1, self.feat_dim), state)
         pending = []
         for patch in self._patches(text, voice, 697, "normal"):
             pending.append(patch)
@@ -788,34 +810,39 @@ class CaramelEngine:
         if pending:
             yield self.vocoder.decode(pending[0], state)
 
-    def _decode(self, patches_mx: mx.array, stopped: bool) -> tuple:
-        # Chunked decoding is exact (causal state carries over) and halves peak memory.
+    def _decode(self, patches_mx: mx.array, stopped: bool, voice: str) -> tuple:
+        # Decode with the opening's acoustic history, but never play or score the opening.
+        opening = self.openings[voice].reshape(1, -1, self.feat_dim)
+        latents = mx.concatenate([opening, patches_mx], axis=1)
         state = {}
-        wav = np.concatenate([self.vocoder.decode(patches_mx[:, i:i + 8], state)
-                              for i in range(0, patches_mx.shape[1], 8)])
-        return np.array(patches_mx.astype(mx.float32), dtype=np.float32), wav, stopped
+        wav = np.concatenate([self.vocoder.decode(latents[:, i:i + 8], state)
+                              for i in range(0, latents.shape[1], 8)])
+        skip = opening.shape[1] * math.prod(self.vocoder.rates)
+        return np.array(patches_mx.astype(mx.float32), dtype=np.float32), wav[skip:], stopped
 
     def generate(self, text: str, voice: str = "caramel-2-female", seed: int = 697,
                  style: str = "normal", output: Optional[Path] = None,
-                 best_of: int = 4) -> Tuple[Path, float, float]:
+                 best_of: int = 1) -> Tuple[Path, float, float]:
         t0 = time.perf_counter()
-        decoded = [self._decode(*take) for take in self._patches_batch(text, voice, seed, style, best_of)]
+        decoded = [self._decode(*take, voice) for take in self._patches_batch(text, voice, seed, style, best_of)]
         best_idx = _score_candidates(decoded, self.voices[voice]["vec"], SAMPLE_RATE)
         wav = _master_audio(decoded[best_idx][1], SAMPLE_RATE)
+        if not PAUSE_RE.match(text.lstrip()):
+            wav = _trim_start(wav)
         mx.clear_cache()
 
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         if output is None:
             name = f"{voice}_{time.strftime('%Y%m%d_%H%M%S')}"
-            out_path, take = OUT_DIR / f"{name}.wav", 2
+            out_path, take = OUT_DIR / f"{name}.opus", 2
             while out_path.exists():
-                out_path, take = OUT_DIR / f"{name}_{take}.wav", take + 1
+                out_path, take = OUT_DIR / f"{name}_{take}.opus", take + 1
         else:
-            if output.suffix.lower() != ".wav":
-                output = output.with_name(output.name + ".wav")
+            if output.suffix.lower() not in (".opus", ".wav"):
+                output = output.with_name(output.name + ".opus")
             out_path = output if output.is_absolute() else OUT_DIR / output.name
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(str(out_path), wav, SAMPLE_RATE, subtype="PCM_24")
+        _save_audio(out_path, wav)
 
         elapsed = time.perf_counter() - t0
         duration = len(wav) / SAMPLE_RATE
@@ -823,14 +850,14 @@ class CaramelEngine:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Honey TTS v1 speech synthesis on Apple Silicon (MLX).")
+    parser = argparse.ArgumentParser(description="Honey TTS v1.1 speech synthesis on Apple Silicon (MLX).")
     parser.add_argument("text", help="Text to speak (supports natural punctuation, um/uh, and <p:200>/<p:500>/<p:900>).")
     parser.add_argument("-v", "--voice", choices=VOICES, default="caramel-2-female", help="Voice (default: caramel-2-female).")
     parser.add_argument("--tone", choices=tuple(STYLES), default="normal", help="Delivery tone (default: normal).")
-    parser.add_argument("-o", "--output", type=Path, help="Output file name, saved inside generations/ (or a full path).")
+    parser.add_argument("-o", "--output", type=Path, help="Output .opus (default) or .wav inside generations/ (or a full path).")
     parser.add_argument("--seed", type=int, default=697, help="Random seed (default: 697).")
-    parser.add_argument("--best-of", type=int, default=4, choices=(1, 2, 3, 4),
-                        help="Parallel candidates to generate and auto-select from (default: 4).")
+    parser.add_argument("--best-of", type=int, default=1, choices=(1, 2, 3, 4),
+                        help="Parallel candidates to generate and auto-select from (default: 1).")
     parser.add_argument("--weights", type=Path, default=WEIGHTS, help="Honey TTS weights folder (default: weights).")
     args = parser.parse_args()
 

@@ -14,6 +14,7 @@ import soundfile as sf
 from caramel import OUT_DIR, VOICES, CaramelEngine
 
 MAX_REQUEST_BYTES = 1_000_000
+AUDIO_TYPES = {".opus": "audio/ogg", ".wav": "audio/wav"}
 
 HTML = r"""<!doctype html>
 <html lang="en">
@@ -268,9 +269,9 @@ HTML = r"""<!doctype html>
       <div class="adv">
         <label>Best of
           <select id="best_of" name="best_of">
-            <option value="4" selected>4 (automatic selection)</option>
-            <option value="2">2 (balanced)</option>
-            <option value="1">1 (single seed)</option>
+            <option value="1" selected>1 (single take)</option>
+            <option value="2">2</option>
+            <option value="4">4 (automatic selection)</option>
           </select>
         </label>
       </div>
@@ -359,7 +360,7 @@ form.onsubmit = async (e) => {
   e.preventDefault();
   const voice = form.elements.voice.value;
   const style = document.getElementById('style').value;
-  const best_of = Number(document.getElementById('best_of').value) || 4;
+  const best_of = Number(document.getElementById('best_of').value);
   const text = textEl.value.trim();
   const seed = Number(document.getElementById('seed').value || 697);
   if (!text) return;
@@ -394,7 +395,8 @@ loadList();
 def _list_generations():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     items = []
-    for p in sorted(OUT_DIR.glob("*.wav"), key=lambda x: x.stat().st_mtime, reverse=True):
+    files = (p for p in OUT_DIR.iterdir() if p.suffix.lower() in AUDIO_TYPES)
+    for p in sorted(files, key=lambda x: x.stat().st_mtime, reverse=True):
         try:
             info = sf.info(str(p))
             items.append({"name": p.name, "duration": info.duration})
@@ -424,8 +426,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/generations/"):
             name = Path(unquote(self.path[len("/generations/"):])).name
             f = OUT_DIR / name
-            if f.is_file() and f.suffix == ".wav":
-                self._send(200, "audio/wav", f.read_bytes())
+            mime = AUDIO_TYPES.get(f.suffix.lower())
+            if mime and f.is_file():
+                self._send(200, mime, f.read_bytes())
             else:
                 self.send_error(404)
         else:
@@ -447,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
             voice = req.get("voice", VOICES[0])
             style = req.get("style", "normal")
             seed = int(req.get("seed", 697))
-            best_of = max(1, min(4, int(req.get("best_of", 4))))
+            best_of = max(1, min(4, int(req.get("best_of", 1))))
             path, duration, elapsed = self.server.model.submit(
                 self.server.engine.generate,
                 text, voice=voice, seed=seed, style=style, best_of=best_of,

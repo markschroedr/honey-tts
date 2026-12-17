@@ -1,0 +1,330 @@
+{
+  "hardware": "Apple M4 MacBook Air, 16 GB, plugged in with an external fan",
+  "runtime": "MLX 0.32.5, Python 3.12",
+  "caramel_source": "https://github.com/naklecha/caramel-2/tree/f44268ee688ffb1d857c65905e0e35a5e5dd30f8",
+  "honey_version": "v1.1.0",
+  "settings": "File generation defaults. Caramel-2: best of 4, WAV. Honey: single take, stored voice opening, leading silence trim, Opus.",
+  "method": "Elapsed wall time around generate(), including audio file output. One process at a time. Each block starts with a fresh engine and one untimed warmup ('The room is quiet.', female, normal, seed 751). Peak MLX allocation reset before each prompt, not system RAM.",
+  "order": "Prompts 1-4 Caramel then Honey, 5-8 Honey then Caramel, 9-12 Honey then Caramel, 13-16 Caramel then Honey.",
+  "comparison_format": "Caramel then Honey, separated by 450 ms. All clips multiplied by 0.99 for 24-bit FLAC headroom after Opus decoding.",
+  "comparison_files": "https://huggingface.co/markshugging/honey-tts/tree/v1.1.0/v1.1",
+  "caramel": {
+    "seconds": 265.274574,
+    "audio_seconds": 71.04,
+    "peak_mlx_bytes": 4816026992
+  },
+  "honey": {
+    "seconds": 38.986624,
+    "audio_seconds": 67.58,
+    "peak_mlx_bytes": 1759153808
+  },
+  "same_prompts_speedup": 6.80425,
+  "audio_throughput_ratio": 6.47285,
+  "peak_mlx_reduction_percent": 63,
+  "clips": [
+    {
+      "id": 1,
+      "name": "Blue scarf",
+      "text": "Is that your blue scarf on the chair?",
+      "voice": "caramel-2-female",
+      "tone": "normal",
+      "seed": 6314,
+      "caramel": {
+        "seconds": 7.599374,
+        "audio_seconds": 1.92,
+        "peak_mlx_bytes": 2989112688
+      },
+      "honey": {
+        "seconds": 1.077477,
+        "audio_seconds": 1.44,
+        "peak_mlx_bytes": 1758096528
+      },
+      "comparison": "01-blue-scarf.flac"
+    },
+    {
+      "id": 2,
+      "name": "Postcard",
+      "text": "I kept the postcard. I don't really know why. I suppose I liked seeing my name in her handwriting.",
+      "voice": "caramel-2-male",
+      "tone": "thinking",
+      "seed": 3907,
+      "caramel": {
+        "seconds": 24.693805,
+        "audio_seconds": 4.96,
+        "peak_mlx_bytes": 4306352496
+      },
+      "honey": {
+        "seconds": 3.432833,
+        "audio_seconds": 4.62,
+        "peak_mlx_bytes": 1758972176
+      },
+      "comparison": "02-postcard.flac"
+    },
+    {
+      "id": 3,
+      "name": "Balcony",
+      "text": "Look, look! The little tomatoes on the balcony are turning red!",
+      "voice": "caramel-2-female",
+      "tone": "excited",
+      "seed": 8432,
+      "caramel": {
+        "seconds": 18.150346,
+        "audio_seconds": 3.36,
+        "peak_mlx_bytes": 3754269040
+      },
+      "honey": {
+        "seconds": 2.544227,
+        "audio_seconds": 3.68,
+        "peak_mlx_bytes": 1758817328
+      },
+      "comparison": "03-balcony.flac"
+    },
+    {
+      "id": 4,
+      "name": "Platform",
+      "text": "The next train to Bristol leaves from platform nine at six fifteen.",
+      "voice": "caramel-2-male",
+      "tone": "normal",
+      "seed": 2358,
+      "caramel": {
+        "seconds": 19.977933,
+        "audio_seconds": 4.8,
+        "peak_mlx_bytes": 3839223152
+      },
+      "honey": {
+        "seconds": 2.79878,
+        "audio_seconds": 5.64,
+        "peak_mlx_bytes": 1759055824
+      },
+      "comparison": "04-platform.flac"
+    },
+    {
+      "id": 5,
+      "name": "Radio",
+      "text": "I turned on the radio this morning, and there you were, singing in the middle of my kitchen.",
+      "voice": "caramel-2-male",
+      "tone": "happy",
+      "seed": 6109,
+      "caramel": {
+        "seconds": 17.45166,
+        "audio_seconds": 4.8,
+        "peak_mlx_bytes": 3966639984
+      },
+      "honey": {
+        "seconds": 4.028759,
+        "audio_seconds": 5.77,
+        "peak_mlx_bytes": 1755301232
+      },
+      "comparison": "05-radio.flac"
+    },
+    {
+      "id": 6,
+      "name": "Bridge",
+      "text": "Don't try to cross the bridge. Stay where you are, and I'll come and get you.",
+      "voice": "caramel-2-female",
+      "tone": "serious",
+      "seed": 5097,
+      "caramel": {
+        "seconds": 13.250445,
+        "audio_seconds": 4.0,
+        "peak_mlx_bytes": 3541931376
+      },
+      "honey": {
+        "seconds": 1.668274,
+        "audio_seconds": 3.09,
+        "peak_mlx_bytes": 1759009424
+      },
+      "comparison": "06-bridge.flac"
+    },
+    {
+      "id": 7,
+      "name": "Spare key",
+      "text": "Oh, wait! I just remembered where the spare key is!",
+      "voice": "caramel-2-male",
+      "tone": "excited",
+      "seed": 7231,
+      "caramel": {
+        "seconds": 12.950813,
+        "audio_seconds": 3.36,
+        "peak_mlx_bytes": 3499444592
+      },
+      "honey": {
+        "seconds": 1.446819,
+        "audio_seconds": 2.64,
+        "peak_mlx_bytes": 1759011472
+      },
+      "comparison": "07-spare-key.flac"
+    },
+    {
+      "id": 8,
+      "name": "Window",
+      "text": "It was quiet for a while. Then I heard this little tap, tap, tap against the window.",
+      "voice": "caramel-2-female",
+      "tone": "thinking",
+      "seed": 1046,
+      "caramel": {
+        "seconds": 15.77926,
+        "audio_seconds": 5.12,
+        "peak_mlx_bytes": 3881705328
+      },
+      "honey": {
+        "seconds": 3.12813,
+        "audio_seconds": 5.02,
+        "peak_mlx_bytes": 1758902672
+      },
+      "comparison": "08-window.flac"
+    },
+    {
+      "id": 9,
+      "name": "Corner",
+      "text": "Meet me at the corner in ten minutes.",
+      "voice": "caramel-2-male",
+      "tone": "normal",
+      "seed": 4560,
+      "caramel": {
+        "seconds": 6.612131,
+        "audio_seconds": 2.24,
+        "peak_mlx_bytes": 2989852016
+      },
+      "honey": {
+        "seconds": 1.253528,
+        "audio_seconds": 2.19,
+        "peak_mlx_bytes": 1758794896
+      },
+      "comparison": "09-corner.flac"
+    },
+    {
+      "id": 10,
+      "name": "Cake",
+      "text": "I saved you a piece of cake. Well, half a piece. I had to make sure it was good.",
+      "voice": "caramel-2-female",
+      "tone": "happy",
+      "seed": 9192,
+      "caramel": {
+        "seconds": 19.709977,
+        "audio_seconds": 5.44,
+        "peak_mlx_bytes": 4178988400
+      },
+      "honey": {
+        "seconds": 3.272742,
+        "audio_seconds": 6.0,
+        "peak_mlx_bytes": 1759085200
+      },
+      "comparison": "10-cake.flac"
+    },
+    {
+      "id": 11,
+      "name": "Battery",
+      "text": "We've got about ten percent of the battery left. Turn the screen off until we need it.",
+      "voice": "caramel-2-male",
+      "tone": "serious",
+      "seed": 3243,
+      "caramel": {
+        "seconds": 17.0364,
+        "audio_seconds": 5.28,
+        "peak_mlx_bytes": 3924197744
+      },
+      "honey": {
+        "seconds": 2.973782,
+        "audio_seconds": 5.46,
+        "peak_mlx_bytes": 1759153808
+      },
+      "comparison": "11-battery.flac"
+    },
+    {
+      "id": 12,
+      "name": "Wrong bag",
+      "text": "Sorry, I think you've picked up my bag by mistake.",
+      "voice": "caramel-2-female",
+      "tone": "normal",
+      "seed": 2951,
+      "caramel": {
+        "seconds": 10.723189,
+        "audio_seconds": 3.52,
+        "peak_mlx_bytes": 3329597296
+      },
+      "honey": {
+        "seconds": 1.349924,
+        "audio_seconds": 2.33,
+        "peak_mlx_bytes": 1759037808
+      },
+      "comparison": "12-wrong-bag.flac"
+    },
+    {
+      "id": 13,
+      "name": "Name",
+      "text": "Could you spell your last name for me, please?",
+      "voice": "caramel-2-female",
+      "tone": "normal",
+      "seed": 1638,
+      "caramel": {
+        "seconds": 8.620223,
+        "audio_seconds": 2.08,
+        "peak_mlx_bytes": 2989126512
+      },
+      "honey": {
+        "seconds": 0.940936,
+        "audio_seconds": 1.92,
+        "peak_mlx_bytes": 1758279824
+      },
+      "comparison": "13-name.flac"
+    },
+    {
+      "id": 14,
+      "name": "Guitar",
+      "text": "Maybe it's the guitar, or, um, maybe it's just the way he plays it. Either way, I love that sound.",
+      "voice": "caramel-2-male",
+      "tone": "thinking",
+      "seed": 7813,
+      "caramel": {
+        "seconds": 21.699859,
+        "audio_seconds": 5.76,
+        "peak_mlx_bytes": 4136492400
+      },
+      "honey": {
+        "seconds": 2.513058,
+        "audio_seconds": 4.95,
+        "peak_mlx_bytes": 1758889936
+      },
+      "comparison": "14-guitar.flac"
+    },
+    {
+      "id": 15,
+      "name": "Dinner bell",
+      "text": "Every evening at seven, the dog sits by the back door and waits for the bell. Nobody ever taught her to do that.",
+      "voice": "caramel-2-female",
+      "tone": "happy",
+      "seed": 8359,
+      "caramel": {
+        "seconds": 30.375551,
+        "audio_seconds": 7.68,
+        "peak_mlx_bytes": 4816026992
+      },
+      "honey": {
+        "seconds": 3.393399,
+        "audio_seconds": 6.72,
+        "peak_mlx_bytes": 1758988496
+      },
+      "comparison": "15-dinner-bell.flac"
+    },
+    {
+      "id": 16,
+      "name": "Side door",
+      "text": "If the front entrance is locked, go round to the side. <p:500> There's a small green door next to the bins.",
+      "voice": "caramel-2-male",
+      "tone": "normal",
+      "seed": 5473,
+      "caramel": {
+        "seconds": 20.643608,
+        "audio_seconds": 6.72,
+        "peak_mlx_bytes": 4221500784
+      },
+      "honey": {
+        "seconds": 3.163956,
+        "audio_seconds": 6.11,
+        "peak_mlx_bytes": 1759026896
+      },
+      "comparison": "16-side-door.flac"
+    }
+  ]
+}
